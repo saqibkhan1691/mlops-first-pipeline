@@ -10,16 +10,11 @@ on:
   push:
     branches:
       - main
-  
+
   # Also validate proposed changes before they are merged
   pull_request:
     branches:
       - main
-  
-# permissions are restricted to read repo content
-permissions:
-  contents: read
-  packages: write
 
 # Define the jobs that make up the pipeline
 jobs:
@@ -35,63 +30,72 @@ jobs:
       # Without this, the runner would not have required project files
       - name: Check out repository
         uses: actions/checkout@v4
-      
+
       # Step-2: Install Python on the runner
       - name: Install Python on Runner
         uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
-      
+          python-version: "3.11" # Stable version for ML libraries
+
       # Step-3: Install Python dependencies needed to run the tests
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      
+
       # Step-4: Execute the automated tests
       - name: Run automated tests
         run: python -m pytest -v
-      
 
-  # JOB-2: Build and Publish Docker Image
-  build:
-    name: Build and Publish Docker Image
-    
+  # JOB-2: Build and Publish Docker Image to Amazon ECR
+  build-and-push:
+    name: Build and Publish to Amazon ECR
+
     # This job starts only if all tests pass
     needs: test
     runs-on: ubuntu-latest
 
-    # Publish only when code is pushed to main
+    # Publish only when code is pushed to main (not on pull requests)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    # id-token: write lets the job request an OIDC token from GitHub for AWS authentication
+    permissions:
+      contents: read
+      id-token: write
+
     steps:
-      # Download repo source code
+      # Step-1: Download repo source code
       - name: Checkout source code
         uses: actions/checkout@v4
 
-      # Enable Docker Buildkit Functionality
-      - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v3
-      
-      # Authenticate with GHCR
-      - name: Login to GHCR
-        uses: docker/login-action@v3
+      # Step-2: Authenticate with AWS using GitHub OIDC (no stored AWS access keys)
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
 
-      # Generate image names and tags
-      - name: Generate Docker metadata
+      # Step-3: Authenticate Docker with Amazon ECR
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Step-4: Enable Docker Buildkit Functionality
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Step-5: Generate ECR image names and tags (latest + commit SHA)
+      - name: Generate image tags
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}
           tags: |
-            type=raw, value=latest
-            type=sha, format=short
+            type=raw,value=latest
+            type=sha,format=short
 
-      # Build the docker image and push it to GHCR
-      - name: Build and Push Docker Image
+      # Step-6: Build the docker image and push it to Amazon ECR
+      - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
