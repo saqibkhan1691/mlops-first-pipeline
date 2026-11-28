@@ -41,10 +41,11 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r mlops-first-pipeline/requirements.txt
 
       # Step-4: Execute the automated tests
       - name: Run automated tests
+        working-directory: mlops-first-pipeline
         run: python -m pytest -v
 
   # JOB-2: Build and Publish Docker Image to Amazon ECR
@@ -98,7 +99,7 @@ jobs:
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ./mlops-first-pipeline
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
